@@ -7,26 +7,26 @@
 
 <h1 align="center">AE-MCP</h1>
 <p align="center"><strong>After Effects Model Context Protocol Server</strong></p>
-<p align="center">Automate Adobe After Effects with AI through 102 MCP tools, resources, and prompts</p>
+<p align="center">Automate Adobe After Effects with AI through 117 MCP tools, resources, and prompts</p>
 
 ---
 
 ## Overview
 
-AE-MCP is a Model Context Protocol (MCP) server that connects AI assistants (Antigravity, Claude Desktop, Claude Code, etc.) directly to **Adobe After Effects 2024+**. It exposes **102 tools**, **2 MCP resources**, and **2 prompts** spanning project management, layer/path/mask authoring, 3D rendering, keyframe & expression scripting, frame inspection, and render queue / Adobe Media Encoder delivery.
+AE-MCP connects AI assistants (Antigravity, Claude Desktop, Claude Code, etc.) directly to **Adobe After Effects 2024+**. It provides **117 tools**, **2 MCP resources**, and **2 prompts** to build scenes in batches, animate layers and paths, sync motion to audio beats, inspect whole projects, and export through the Render Queue or Adobe Media Encoder.
 
-> Forked from [`ishu86/after-effects-mcp`](https://github.com/ishu86/after-effects-mcp) with a hardened zero-idle-IPC CEP bridge (preventing Win32 UI thread stalls and mouse/keyboard input lockups on Windows), serialized atomic command queuing, off-screen panel geometry self-healing, and an unopinionated technical [`SKILL/SKILL.md`](SKILL/SKILL.md).
+> Forked from [`ishu86/after-effects-mcp`](https://github.com/ishu86/after-effects-mcp) with a zero-idle-IPC CEP bridge that prevents Windows input freezes, single-call scene batching, contact-sheet previews, audio beat detection, and an unopinionated [`SKILL/SKILL.md`](SKILL/SKILL.md).
 
 ### Key Features
 
 | Feature | Description |
 |---------|-------------|
-| **102 MCP Tools** | Full control of projects, comps, layers, bezier paths, masks, 3D, keyframes, expressions, effects, and rendering |
-| **Visual & State Inspection** | `render_frame` (PNG preview) and `get_comp_report` (geometry, text, expressions, keyframe & value samples) |
-| **Physics & Expression Templates** | 23 pre-built templates (`overshoot`, `bounce`, `inertia`, `springy`, `speedControl`, `loopingWiggle`, etc.) |
-| **3D, Paths & Masks** | Comp renderer switching (`classic` / `advanced` / `cinema4d`), extrusion/bevels, bezier shape paths & operators, and animated masks |
-| **Zero-Idle-IPC CEP Bridge** | Node `fs` watching inside `CEPHtmlEngine` avoids polling AE's main UI thread when idle and prevents Win32 input freezes |
-| **Render Queue & AME** | Native render queue control plus non-blocking Adobe Media Encoder (`queue_in_ame`) handoff |
+| **117 MCP Tools** | Control projects, comps, layers, track mattes, time remapping, paths, masks, 3D, keyframes, effects, and rendering |
+| **Single-Call Batching** | Build or update multi-layer scenes and multi-property keyframe timelines in one step and one undo group |
+| **Visual & Project Inspection** | Preview motion with stitched multi-frame contact sheets, inspect deep property trees, and audit project dependencies or expression errors |
+| **Audio Beat Sync** | Detect BPM, beat timestamps, and loudness envelopes from audio layers to align cuts and keyframes |
+| **Physics & Effect Presets** | Apply 23 expression templates and 16 effect presets without writing boilerplate |
+| **Stable CEP Bridge** | Watch command files without polling After Effects when idle, preventing UI stalls and input lockups |
 
 ---
 
@@ -49,7 +49,7 @@ npm install
 npm run build
 ```
 
-*(Optionally run `npm test` to verify all 119 unit and regression tests pass.)*
+*(Optionally run `npm test` to verify all 151 unit and regression tests pass.)*
 
 ### Step 2: Install the CEP Extension (`com.aemcp.panel`)
 
@@ -141,16 +141,16 @@ cp SKILL/SKILL.md ~/.claude/skills/ae-mcp/SKILL.md
 
 ---
 
-## Capabilities (102 Tools · 2 Resources · 2 Prompts)
+## Capabilities (117 Tools · 2 Resources · 2 Prompts)
 
-### Project & Assets (15)
-`create_project` · `open_project` · `save_project` · `close_project` · `get_project_info` · `list_project_items` · `import_footage` · `import_folder` · `replace_footage` · `organize_project_items` · `find_missing_footage` · `collect_files` · `reduce_project` · `set_proxy` · `remove_proxy`
+### Project, Assets & Diagnostics (16)
+`create_project` · `open_project` · `save_project` · `close_project` · `get_project_info` · `get_project_diagnostics` · `list_project_items` · `import_footage` · `import_folder` · `replace_footage` · `organize_project_items` · `find_missing_footage` · `collect_files` · `reduce_project` · `set_proxy` · `remove_proxy`
 
-### Compositions & Inspection (9)
-`create_composition` · `modify_composition` · `duplicate_composition` · `delete_composition` · `list_compositions` · `get_composition_info` · `set_active_composition` · `render_frame` · `get_comp_report`
+### Compositions & Visual Preview (10)
+`create_composition` · `modify_composition` · `duplicate_composition` · `delete_composition` · `list_compositions` · `get_composition_info` · `set_active_composition` · `render_frame` · `render_contact_sheet` · `get_comp_report`
 
-### Layers (14)
-`add_solid_layer` · `add_text_layer` · `add_text_layer_advanced` · `add_shape_layer` · `add_null_layer` · `add_adjustment_layer` · `add_camera_layer` · `add_light_layer` · `add_av_layer` · `precompose_layers` · `modify_layer` · `delete_layer` · `list_layers` · `get_layer_info`
+### Layers (20)
+`add_solid_layer` · `add_text_layer` · `add_text_layer_advanced` · `modify_text_layer` · `add_shape_layer` · `add_null_layer` · `add_adjustment_layer` · `add_camera_layer` · `add_light_layer` · `add_av_layer` · `precompose_layers` · `modify_layer` · `duplicate_layer` · `reorder_layer` · `set_track_matte` · `set_time_remap` · `center_anchor_point` · `delete_layer` · `list_layers` · `get_layer_info`
 
 ### Shape Paths & Operators (4)
 `create_path` · `get_path` · `set_path_keyframes` · `add_shape_operator`
@@ -161,14 +161,17 @@ cp SKILL/SKILL.md ~/.claude/skills/ae-mcp/SKILL.md
 ### 3D, Cameras & Lights (7)
 `set_comp_renderer` · `get_3d_info` · `set_3d_layer` · `set_material_options` · `set_geometry_options` · `set_camera_options` · `set_light_options`
 
-### Keyframes & Timing (9)
-`set_keyframe` · `set_keyframe_advanced` · `apply_easy_ease` · `set_temporal_ease` · `offset_keyframes` · `scale_keyframe_timing` · `reverse_keyframes` · `copy_keyframes` · `get_keyframes`
+### Keyframes, Properties & Timing (12)
+`set_property_value` · `set_keyframe` · `set_keyframe_advanced` · `set_keyframes_batch` · `delete_keyframes` · `apply_easy_ease` · `set_temporal_ease` · `offset_keyframes` · `scale_keyframe_timing` · `reverse_keyframes` · `copy_keyframes` · `get_keyframes`
 
 ### Expressions (8)
 `set_expression` · `get_expression` · `remove_expression` · `enable_expression` · `add_expression_control` · `apply_expression_template` · `link_properties` · `batch_set_expressions`
 
 ### Effects (7)
 `apply_effect` · `apply_effect_template` · `modify_effect_properties` · `remove_effect` · `reorder_effects` · `copy_effects` · `list_effects`
+
+### Automation, Introspection & Audio (4)
+`batch_commands` · `execute_extendscript` · `inspect_property_tree` · `analyze_audio_beats`
 
 ### Motion Graphics Templates (5)
 | Tool | Supported Styles / Types |
@@ -218,13 +221,16 @@ cp SKILL/SKILL.md ~/.claude/skills/ae-mcp/SKILL.md
 after-effects-mcp/
 ├── src/
 │   ├── index.ts                          # CLI / stdio entry point
-│   ├── stdio-server.ts                   # MCP server (102 tools, 2 resources, 2 prompts)
+│   ├── stdio-server.ts                   # MCP server (117 tools, 2 resources, 2 prompts)
 │   ├── stdio-server.test.ts              # Tool registration & schema dispatch tests
 │   ├── ae-integration/
 │   │   ├── file-communicator.ts          # Serialized queue + atomic file IPC
 │   │   ├── scriptGenerator.ts            # Central generator exports
+│   │   ├── contactSheet.ts               # Zero-dependency PNG codec & grid stitcher
+│   │   ├── audioAnalyzer.ts              # WAV/ffmpeg beat, BPM & loudness analyzer
 │   │   ├── errorHandler.ts               # Friendly error mapping
 │   │   ├── host.test.ts                  # CEP host ExtendScript cleanup & guard tests
+│   │   ├── advanced.test.ts              # Contact sheet, audio DSP & batch/keyframe tests
 │   │   └── generators/                   # ES3 ExtendScript generators + regressions
 │   ├── presets/                          # Effect, expression, motion-graphics & animation presets
 │   └── types/                            # AE property aliases, MCP types & JSON schemas

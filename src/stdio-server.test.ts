@@ -7,6 +7,8 @@ import * as schemas from '@modelcontextprotocol/sdk/types.js';
 import * as validator from '@modelcontextprotocol/sdk/validation/ajv';
 import * as generators from './ae-integration/scriptGenerator.js';
 import * as errors from './ae-integration/errorHandler.js';
+import * as contactSheet from './ae-integration/contactSheet.js';
+import * as audioAnalyzer from './ae-integration/audioAnalyzer.js';
 
 type Handler = (request: any) => Promise<any>;
 type Tool = { name: string; inputSchema: any; generator: (params: any) => string };
@@ -34,7 +36,9 @@ function createServer() {
     '@modelcontextprotocol/sdk/validation/ajv': validator,
     './ae-integration/file-communicator.js': { FileCommunicator },
     './ae-integration/scriptGenerator.js': generators,
-    './ae-integration/errorHandler.js': errors
+    './ae-integration/errorHandler.js': errors,
+    './ae-integration/contactSheet.js': contactSheet,
+    './ae-integration/audioAnalyzer.js': audioAnalyzer
   };
   const source = readFileSync(new URL('./stdio-server.ts', import.meta.url), 'utf8');
   const compiled = ts.transpileModule(source + '\nexport { TOOLS };', {
@@ -64,7 +68,7 @@ describe('MCP tool registration and dispatch', () => {
   it('registers every generator exactly once with a matching name', async () => {
     const server = createServer();
     const { tools } = await server.list();
-    assert.equal(tools.length, 102);
+    assert.equal(tools.length, 117);
     assert.equal(new Set(tools.map((tool: Tool) => tool.name)).size, tools.length);
     const normalized = (name: string) => name.replace(/_/g, '').toLowerCase();
     for (const [name, generate] of Object.entries(generators)) {
@@ -117,7 +121,22 @@ describe('MCP tool registration and dispatch', () => {
     snap_to_marker: { markerIndex: 1 },
     get_nearest_marker: { time: 1 },
     navigate_markers: { direction: 'next' },
-    batch_set_expressions: { expressions: [{ property: 'ADBE Transform Group/ADBE Rotate Z', expression: 'time' }] }
+    batch_set_expressions: { expressions: [{ property: 'ADBE Transform Group/ADBE Rotate Z', expression: 'time' }] },
+    duplicate_layer: { count: 2, timeOffset: 0.1, positionOffset: [20, 10] },
+    reorder_layer: { position: 'bottom' },
+    set_track_matte: { mode: 'alpha', matteLayerIndex: 2 },
+    set_time_remap: { enabled: true, keyframes: [{ time: 0, sourceTime: 0 }, { time: 1, sourceTime: 0.5, outType: 'HOLD' }] },
+    center_anchor_point: { alignment: 'center' },
+    modify_text_layer: { text: 'Updated Title', fontSize: 64 },
+    set_keyframes_batch: { property: 'position', spatialLinear: true, keyframes: [{ time: 0, value: [100, 100], outEase: { influence: 80 } }, { time: 1, value: [500, 100], inEase: { influence: 80 } }] },
+    delete_keyframes: { property: 'opacity', all: true },
+    set_property_value: { property: 'ADBE Transform Group/ADBE Opacity', value: 75 },
+    execute_extendscript: { script: 'return { items: app.project.numItems };' },
+    batch_commands: { operations: [{ tool: 'add_null_layer', args: { name: 'Ctrl' } }, { tool: 'modify_layer', args: { layerName: 'Ctrl', motionBlur: true } }] },
+    inspect_property_tree: { maxDepth: 3 },
+    get_project_diagnostics: {},
+    render_contact_sheet: { count: 4, columns: 2 },
+    analyze_audio_beats: { itemId: 2 }
   };
   for (const [name, args] of Object.entries(cases)) {
     it(`${name} dispatches to a syntactically valid script`, async () => {
@@ -138,7 +157,10 @@ describe('MCP tool registration and dispatch', () => {
     'get_path', 'set_path_keyframes', 'add_shape_operator', 'set_3d_layer',
     'set_material_options', 'set_geometry_options', 'set_camera_options', 'set_light_options',
     'add_mask', 'list_masks', 'get_mask_path', 'set_mask_path', 'set_mask_keyframes',
-    'set_mask_properties', 'delete_mask', 'batch_set_expressions'
+    'set_mask_properties', 'delete_mask', 'batch_set_expressions',
+    'duplicate_layer', 'reorder_layer', 'set_track_matte', 'set_time_remap',
+    'center_anchor_point', 'modify_text_layer', 'set_keyframes_batch',
+    'delete_keyframes', 'set_property_value', 'inspect_property_tree'
   ];
   for (const name of layerTargets) {
     it(`${name} advertises and validates either layer selector before IPC`, async () => {
@@ -187,7 +209,8 @@ describe('MCP tool registration and dispatch', () => {
   const colorCases = [
     ['create_path', 'fillColor'], ['create_path', 'strokeColor'],
     ['add_mask', 'color'], ['set_mask_properties', 'color'],
-    ['set_material_options', 'shadowColor'], ['set_light_options', 'color']
+    ['set_material_options', 'shadowColor'], ['set_light_options', 'color'],
+    ['modify_text_layer', 'color'], ['modify_text_layer', 'strokeColor']
   ];
   for (const [name, field] of colorCases) {
     it(`${name}.${field} validates RGB and emits a numeric color array`, async () => {
