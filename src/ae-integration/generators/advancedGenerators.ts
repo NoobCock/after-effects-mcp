@@ -59,7 +59,6 @@ const BATCHABLE_GENERATORS: Record<string, (params: any) => string> = {
   list_compositions: compGen.generateListCompositions,
   get_composition_info: compGen.generateGetCompositionInfo,
   set_active_composition: compGen.generateSetActiveComposition,
-  render_frame: compGen.generateRenderFrame,
   get_comp_report: compGen.generateGetCompReport,
 
   // Layers
@@ -225,7 +224,12 @@ export function generateBatchCommands(params: {
     if (op.tool === 'batch_commands') {
       throw new Error('Nested batch_commands is not allowed (step ' + i + ')');
     }
-    if (op.tool === 'control_render' || op.tool === 'render_contact_sheet' || op.tool === 'analyze_audio_beats') {
+    if (
+      op.tool === 'control_render' ||
+      op.tool === 'render_frame' ||
+      op.tool === 'render_contact_sheet' ||
+      op.tool === 'analyze_audio_beats'
+    ) {
       throw new Error('Tool "' + op.tool + '" cannot be embedded inside batch_commands; call it directly');
     }
 

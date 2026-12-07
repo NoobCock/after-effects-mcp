@@ -18,14 +18,16 @@ type Tool = { name: string; inputSchema: any; generator: (params: any) => string
 function createServer() {
   const handlers = new Map<unknown, Handler>();
   const scripts: string[] = [];
+  const undoOptions: Array<string | false | undefined> = [];
   class Server {
     setRequestHandler(schema: unknown, handler: Handler) { handlers.set(schema, handler); }
     async connect() {}
   }
   class FileCommunicator {
-    async executeScript(script: string) {
+    async executeScript(script: string, options?: { undoGroup?: string | false }) {
       new vm.Script(script);
       scripts.push(script);
+      undoOptions.push(options?.undoGroup);
       return { success: true, data: { accepted: true } };
     }
   }
@@ -57,6 +59,7 @@ function createServer() {
   return {
     tools: exports.TOOLS!,
     scripts,
+    undoOptions,
     list: () => handlers.get(schemas.ListToolsRequestSchema)!({}),
     call: (name: string, args: unknown) => handlers.get(schemas.CallToolRequestSchema)!({
       params: { name, arguments: args }
@@ -322,5 +325,42 @@ describe('MCP tool registration and dispatch', () => {
     assert.equal((await server.call('add_shape_operator', { operator: 'invalid' })).isError, true);
     assert.equal((await server.call('scale_keyframe_timing', { scale: 0 })).isError, true);
     assert.equal(server.scripts.length, 0);
+  });
+
+  it('disables undo groups on read-only, project-lifecycle, and frame-render tools while labeling mutating tools', async () => {
+    const server = createServer();
+
+    for (const [tool, args] of [
+      ['create_project', {}],
+      ['open_project', { path: '/tmp/test.aep' }],
+      ['save_project', { path: '/tmp/test.aep' }],
+      ['close_project', {}],
+      ['render_frame', { time: 0 }],
+      ['render_contact_sheet', { count: 4 }],
+      ['get_project_info', {}],
+      ['get_project_diagnostics', {}],
+      ['list_layers', {}],
+      ['get_layer_info', { layerIndex: 1 }],
+      ['inspect_property_tree', { layerIndex: 1 }],
+      ['set_current_time', { time: 1 }],
+      ['execute_extendscript', { script: 'app.beginUndoGroup("custom"); app.endUndoGroup();' }],
+      ['batch_commands', { operations: [{ tool: 'list_layers', args: {} }, { tool: 'get_comp_report', args: {} }] }]
+    ] as const) {
+      server.undoOptions.length = 0;
+      const res = await server.call(tool, args);
+      assert.equal(res.isError, false, tool);
+      assert.equal(server.undoOptions[0], false, `${tool} should disable host undoGroup`);
+    }
+
+    for (const [tool, args] of [
+      ['add_null_layer', { name: 'Ctrl' }],
+      ['modify_layer', { layerIndex: 1, opacity: 50 }],
+      ['batch_commands', { operations: [{ tool: 'add_null_layer', args: { name: 'A' } }] }]
+    ] as const) {
+      server.undoOptions.length = 0;
+      const res = await server.call(tool, args);
+      assert.equal(res.isError, false, tool);
+      assert.equal(server.undoOptions[0], `AE-MCP: ${tool}`);
+    }
   });
 });

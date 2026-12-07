@@ -5,8 +5,8 @@
  * IMPORTANT: This file MUST be ES3 compatible!
  */
 
-// Global state
-var AEMCP = {
+// Global state (preserve live folder/running state across script reloads)
+var AEMCP = (typeof AEMCP !== "undefined" && AEMCP) ? AEMCP : {
   commandsFolder: null,
   processedCommands: {},
   processedCount: 0,
@@ -36,7 +36,7 @@ function initMCP() {
       if (app.preferences.havePref(prefSec, "PlugPlugWindowGeometry.x", prefType)) {
         var gx = parseFloat(app.preferences.getPrefAsString(prefSec, "PlugPlugWindowGeometry.x", prefType));
         var gy = parseFloat(app.preferences.getPrefAsString(prefSec, "PlugPlugWindowGeometry.y", prefType));
-        if (isNaN(gx) || isNaN(gy) || gx < 0 || gy < 0 || gx > 1600 || gy > 900) {
+        if (isNaN(gx) || isNaN(gy) || gx < -3840 || gy < -2160 || gx > 7680 || gy > 4320) {
           app.preferences.savePrefAsString(prefSec, "PlugPlugWindowGeometry.x", "300.000000", prefType);
           app.preferences.savePrefAsString(prefSec, "PlugPlugWindowGeometry.y", "200.000000", prefType);
           app.preferences.saveToDisk();
@@ -138,7 +138,11 @@ function processCommandFile(file) {
   try {
     var result;
     try {
-      result = runCommandScript(command.script, "AE-MCP: " + command.id);
+      var useUndo = (command.undoGroup === false || command.undoGroup === null) ? false : true;
+      var undoLabel = (typeof command.undoGroup === "string" && command.undoGroup.length > 0)
+        ? command.undoGroup
+        : ("AE-MCP: " + command.id);
+      result = runCommandScript(command.script, undoLabel, useUndo);
     } catch (e) {
       writeErrorResponse(file, e.toString());
       markAsProcessed(file);
@@ -162,22 +166,86 @@ function evaluateCommandScript(script) {
 }
 
 /**
- * Close each successfully opened scope once, including on execution errors.
- * Dialog cleanup must still run if closing the undo group throws.
+ * Detect commands that must never be wrapped in app.beginUndoGroup() because
+ * they manage their own undo group, reset/flush AE's project undo history,
+ * or yield inside saveFrameToPng().
  */
-function runCommandScript(script, undoName) {
+function shouldSkipUndoGroup(script, useUndoGroup) {
+  if (useUndoGroup === false || useUndoGroup === null) {
+    return true;
+  }
+  if (typeof script !== "string") {
+    return false;
+  }
+  if (
+    script.indexOf("beginUndoGroup(") !== -1 ||
+    script.indexOf("endUndoGroup(") !== -1 ||
+    script.indexOf("app.newProject(") !== -1 ||
+    script.indexOf("app.open(") !== -1 ||
+    script.indexOf("app.project.close(") !== -1 ||
+    script.indexOf("app.project.save(") !== -1 ||
+    script.indexOf(".reduceProject(") !== -1 ||
+    script.indexOf(".saveFrameToPng(") !== -1 ||
+    script.indexOf("rq.render(") !== -1 ||
+    script.indexOf("renderQueue.render(") !== -1 ||
+    script.indexOf(".queueInAME(") !== -1
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Close each successfully opened scope once, including on execution errors.
+ * Prevents nested beginUndoGroup calls and avoids calling endUndoGroup() if
+ * the evaluated script closed or replaced app.project mid-execution.
+ */
+function runCommandScript(script, undoName, useUndoGroup) {
   var dialogsSuppressed = false;
   var undoGroupStarted = false;
+  var wantUndo = !shouldSkipUndoGroup(script, useUndoGroup);
+  var hadProjectBefore = false;
+  var projectBefore = null;
+  var origBeginUndo = null;
+  var origEndUndo = null;
+  var shimmedUndo = false;
+
   try {
     app.beginSuppressDialogs();
     dialogsSuppressed = true;
-    app.beginUndoGroup(undoName);
-    undoGroupStarted = true;
+
+    if (wantUndo) {
+      hadProjectBefore = (typeof app !== "undefined" && app && app.project) ? true : false;
+      projectBefore = hadProjectBefore ? app.project : null;
+      app.beginUndoGroup(undoName);
+      undoGroupStarted = true;
+
+      try {
+        origBeginUndo = app.beginUndoGroup;
+        origEndUndo = app.endUndoGroup;
+        var nestedDepth = 0;
+        app.beginUndoGroup = function(_innerName) { nestedDepth++; };
+        app.endUndoGroup = function() { if (nestedDepth > 0) nestedDepth--; };
+        shimmedUndo = (app.beginUndoGroup !== origBeginUndo);
+      } catch (eShim) {
+        shimmedUndo = false;
+      }
+    }
+
     return evaluateCommandScript(script);
   } finally {
+    if (shimmedUndo) {
+      try {
+        app.beginUndoGroup = origBeginUndo;
+        app.endUndoGroup = origEndUndo;
+      } catch (eRestore) {}
+    }
     try {
       if (undoGroupStarted) {
-        app.endUndoGroup();
+        var projectIntact = !hadProjectBefore || (typeof app !== "undefined" && app && app.project && app.project === projectBefore);
+        if (projectIntact) {
+          app.endUndoGroup();
+        }
       }
     } finally {
       if (dialogsSuppressed) {
@@ -434,4 +502,25 @@ if (typeof Object.keys !== "function") {
     }
     return keys;
   };
+}
+
+// Export core bridge entry points onto $.global when running in ExtendScript
+// so live $.evalFile() hot-reloads replace older function bindings cleanly.
+if (typeof $ !== "undefined" && $ && $.global) {
+  $.global.AEMCP = AEMCP;
+  $.global.initMCP = initMCP;
+  $.global.isCommandJsonFile = isCommandJsonFile;
+  $.global.processCommands = processCommands;
+  $.global.processCommandFile = processCommandFile;
+  $.global.evaluateCommandScript = evaluateCommandScript;
+  $.global.shouldSkipUndoGroup = shouldSkipUndoGroup;
+  $.global.runCommandScript = runCommandScript;
+  $.global.writeResponsePayload = writeResponsePayload;
+  $.global.writeSuccessResponse = writeSuccessResponse;
+  $.global.writeErrorResponse = writeErrorResponse;
+  $.global.markAsProcessed = markAsProcessed;
+  $.global.cleanupProcessedFiles = cleanupProcessedFiles;
+  $.global.getMCPStatus = getMCPStatus;
+  $.global.stopMCP = stopMCP;
+  $.global.executeScript = executeScript;
 }

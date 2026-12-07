@@ -8,7 +8,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { Logger, MCPResponse, PendingCommand, CommandFile, ResponseFile } from '../types/mcpTypes.js';
+import { Logger, MCPResponse, PendingCommand, CommandFile, ResponseFile, ExecuteScriptOptions } from '../types/mcpTypes.js';
 
 // Default logger if none provided
 const defaultLogger: Logger = {
@@ -104,12 +104,12 @@ export class FileCommunicator {
    * Serializes concurrent tool calls with a short breathing delay so After Effects'
    * Win32 message loop can process user input between consecutive commands.
    */
-  async executeScript(script: string): Promise<MCPResponse> {
+  async executeScript(script: string, options?: ExecuteScriptOptions): Promise<MCPResponse> {
     if (!this.isConnected) {
       await this.connect();
     }
 
-    const run = this.executionQueue.then(() => this.executeSingleScript(script));
+    const run = this.executionQueue.then(() => this.executeSingleScript(script, options));
     this.executionQueue = run.then(
       () => new Promise(resolve => setTimeout(resolve, this.interCommandDelayMs)),
       () => new Promise(resolve => setTimeout(resolve, this.interCommandDelayMs))
@@ -120,12 +120,13 @@ export class FileCommunicator {
   /**
    * Write a single command file atomically and wait for its response.
    */
-  private executeSingleScript(script: string): Promise<MCPResponse> {
+  private executeSingleScript(script: string, options?: ExecuteScriptOptions): Promise<MCPResponse> {
     const commandId = this.generateCommandId();
     const commandFile: CommandFile = {
       id: commandId,
       script: script,
-      timestamp: Date.now()
+      timestamp: Date.now(),
+      ...(options?.undoGroup !== undefined ? { undoGroup: options.undoGroup } : {})
     };
 
     const commandPath = path.join(

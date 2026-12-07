@@ -52,6 +52,11 @@ export interface CommandFile {
   id: string;
   script: string;
   timestamp: number;
+  undoGroup?: string | false;
+}
+
+export interface ExecuteScriptOptions {
+  undoGroup?: string | false;
 }
 
 export interface ResponseFile {

@@ -34,6 +34,7 @@ let cooldownUntil = 0;
 let lastFallbackPoll = 0;
 let commandsFolder = null;
 let processedTotal = 0;
+const stuckFileAttempts = new Map();
 let hostInfo = {
   aeVersion: 'Unknown',
   project: 'Untitled',
@@ -197,7 +198,7 @@ function stopMCP() {
 /**
  * Execute one batch in AE and apply a short Win32 message-loop cooldown
  */
-function triggerProcessCommands() {
+function triggerProcessCommands(candidateNames) {
   if (!isRunning || evalInFlight) {
     return;
   }
@@ -208,8 +209,22 @@ function triggerProcessCommands() {
       const data = JSON.parse(result);
       if (data && data.processed > 0) {
         processedTotal += data.processed;
+        stuckFileAttempts.clear();
         renderStatus();
         log('Processed ' + data.processed + ' command(s)');
+      } else if (data && data.processed === 0 && !data.hasMore && Array.isArray(candidateNames) && nodeFs && commandsFolder) {
+        // Prevent infinite evalScript polling if an already-processed .json file failed to delete in ExtendScript
+        for (const fname of candidateNames) {
+          const tries = (stuckFileAttempts.get(fname) || 0) + 1;
+          stuckFileAttempts.set(fname, tries);
+          if (tries >= 3) {
+            try {
+              nodeFs.unlinkSync(commandsFolder + '/' + fname);
+            } catch (eUnlink) {
+              // Keep in stuckFileAttempts so pollTick ignores it
+            }
+          }
+        }
       }
     } catch (e) {
       // Ignore parse errors during polling
@@ -233,13 +248,14 @@ function pollTick() {
       if (!isRunning || evalInFlight || Date.now() < cooldownUntil) {
         return;
       }
-      if (err) {
+      if (err || !Array.isArray(names)) {
         return;
       }
-      if (!Array.isArray(names) || !names.some(isPendingCommandFilename)) {
+      const pending = names.filter((n) => isPendingCommandFilename(n) && (stuckFileAttempts.get(n) || 0) < 3);
+      if (pending.length === 0) {
         return;
       }
-      triggerProcessCommands();
+      triggerProcessCommands(pending);
     });
   } else {
     if (now - lastFallbackPoll < FALLBACK_POLL_INTERVAL_MS) {

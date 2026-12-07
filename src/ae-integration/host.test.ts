@@ -213,4 +213,60 @@ describe('CEP host command cleanup', () => {
   it('never blocks the After Effects UI thread with $.sleep()', () => {
     assert.equal(hostSource.includes('$.sleep('), false);
   });
+
+  it('skips beginUndoGroup/endUndoGroup when undoGroup is false or script resets/renders project', () => {
+    const host = createHost();
+    assert.equal(host.context.processCommandFile({
+      open() {},
+      read: () => JSON.stringify({ id: 'ro', script: '({ ok: 1 });', undoGroup: false }),
+      close() {}
+    }), 1);
+    assert.deepEqual(host.calls, ['beginSuppressDialogs', 'endSuppressDialogs']);
+
+    host.calls.length = 0;
+    assert.equal(host.process('var x = "comp.saveFrameToPng(0, f)"; 1;'), 1);
+    assert.deepEqual(host.calls, ['beginSuppressDialogs', 'endSuppressDialogs']);
+
+    host.calls.length = 0;
+    assert.equal(host.process('var y = "app.newProject()"; 1;'), 1);
+    assert.deepEqual(host.calls, ['beginSuppressDialogs', 'endSuppressDialogs']);
+  });
+
+  it('intercepts or skips outer undo when script contains beginUndoGroup even if app.beginUndoGroup is non-writable (real AE 26)', () => {
+    const calls: string[] = [];
+    const appObj: Record<string, unknown> = {};
+    for (const name of ['beginSuppressDialogs', 'beginUndoGroup', 'endUndoGroup', 'endSuppressDialogs']) {
+      Object.defineProperty(appObj, name, {
+        value: () => { calls.push(name); },
+        writable: false,
+        configurable: false
+      });
+    }
+    const context = vm.createContext({ JSON, app: appObj });
+    vm.runInContext(hostSource, context);
+    context.writeSuccessResponse = () => {};
+    context.markAsProcessed = () => {};
+
+    // Script manages its own undo group on a read-only native Application host object:
+    // host.jsx must skip its outer beginUndoGroup so AE sees exactly 1 pair, not 2 nested pairs!
+    assert.equal(context.processCommandFile({
+      open() {},
+      read: () => JSON.stringify({
+        id: 'self_undo',
+        script: 'app.beginUndoGroup("inner"); app.endUndoGroup(); ({ ok: true });'
+      }),
+      close() {}
+    }), 1);
+    assert.deepEqual(calls, balancedCalls);
+  });
+
+  it('does not call endUndoGroup on a replaced or closed app.project', () => {
+    const host = createHost();
+    const initialProject = { id: 'projA' };
+    host.context.app.project = initialProject;
+
+    // Simulate script unexpectedly replacing app.project mid-execution
+    assert.equal(host.process('app.project = { id: "projB" }; ({ switched: true });'), 1);
+    assert.deepEqual(host.calls, ['beginSuppressDialogs', 'beginUndoGroup', 'endSuppressDialogs']);
+  });
 });

@@ -119,6 +119,56 @@ const INTEGRATION_TOOLS = new Set([
   'render_contact_sheet', 'analyze_audio_beats'
 ]);
 
+// Tools that MUST NOT be wrapped in app.beginUndoGroup() / app.endUndoGroup():
+// 1) Project lifecycle & save/reduce operations that reset or flush AE's undo stack mid-call
+// 2) Frame capture (saveFrameToPng + $.sleep) & native/AME render execution
+// 3) Read-only inspection, diagnostics & audio analysis (0 DOM mutations; opening empty undo groups clears Redo and disrupts tool coalescing)
+// 4) Viewer & playhead-only navigation (not undo-tracked by After Effects)
+export const NO_UNDO_TOOLS = new Set([
+  'create_project', 'open_project', 'save_project', 'close_project',
+  'collect_files', 'reduce_project',
+  'render_frame', 'render_contact_sheet', 'control_render', 'queue_in_ame',
+  'get_project_info', 'list_project_items', 'find_missing_footage',
+  'list_compositions', 'get_composition_info', 'get_comp_report',
+  'list_layers', 'get_layer_info',
+  'get_path', 'get_3d_info',
+  'list_masks', 'get_mask_path',
+  'get_keyframes', 'get_expression', 'list_effects',
+  'get_markers', 'get_current_time', 'get_nearest_marker',
+  'list_render_queue', 'list_render_templates',
+  'inspect_property_tree', 'get_project_diagnostics', 'analyze_audio_beats',
+  'set_active_composition', 'set_current_time', 'snap_to_marker', 'navigate_markers'
+]);
+
+const UNDO_UNSAFE_SCRIPT_PATTERN = /\b(beginUndoGroup|endUndoGroup|newProject|saveFrameToPng|reduceProject|queueInAME)\b|\bapp\.open\s*\(|\bproject\.(close|save)\s*\(|\brenderQueue\.render\s*\(/;
+
+function resolveCommandUndoGroup(toolName: string, params: Record<string, any>): string | false {
+  if (NO_UNDO_TOOLS.has(toolName)) {
+    return false;
+  }
+  if (toolName === 'execute_extendscript') {
+    if (params.undoGroup === false) {
+      return false;
+    }
+    if (typeof params.undoGroup === 'string' && params.undoGroup.trim().length > 0) {
+      return params.undoGroup.trim();
+    }
+    const rawScript = typeof params.script === 'string' ? params.script : '';
+    if (UNDO_UNSAFE_SCRIPT_PATTERN.test(rawScript)) {
+      return false;
+    }
+    return 'AE-MCP: execute_extendscript';
+  }
+  if (toolName === 'batch_commands' && Array.isArray(params.operations) && params.operations.length > 0) {
+    const allReadOnly = params.operations.every((op: any) => op && typeof op.tool === 'string' && NO_UNDO_TOOLS.has(op.tool));
+    if (allReadOnly) {
+      return false;
+    }
+    return 'AE-MCP: batch_commands';
+  }
+  return `AE-MCP: ${toolName}`;
+}
+
 // Tool definitions
 const TOOLS: Array<Tool & { generator: (params: any) => string }> = [
   // ============================================
@@ -2215,7 +2265,7 @@ const TOOLS: Array<Tool & { generator: (params: any) => string }> = [
   },
   {
     name: 'execute_extendscript',
-    description: 'Execute custom ES3-compatible ExtendScript inside After Effects\' undo-wrapped, dialog-suppressed host environment and return any JSON-serializable result. Supports top-level return statements.',
+    description: 'Execute custom ES3-compatible ExtendScript inside After Effects\' dialog-suppressed host environment and return any JSON-serializable result. Supports top-level return statements.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2224,6 +2274,10 @@ const TOOLS: Array<Tool & { generator: (params: any) => string }> = [
           minLength: 1,
           pattern: '\\S',
           description: 'ES3 ExtendScript code (use var/function, no let/const/arrow functions). Return a JSON-serializable value.'
+        },
+        undoGroup: {
+          anyOf: [{ type: 'boolean' }, { type: 'string', minLength: 1 }],
+          description: 'Pass false for read-only/project-opening scripts, or a custom Undo label string'
         }
       },
       required: ['script']
@@ -2453,9 +2507,10 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     }
     // Generate the script only after input validation.
     const script = tool.generator(params);
+    const undoGroup = resolveCommandUndoGroup(name, params as Record<string, any>);
 
     // Execute in After Effects
-    const result = await communicator.executeScript(script);
+    const result = await communicator.executeScript(script, { undoGroup });
 
     // Host-side multimodal stitching & audio DSP post-processing
     if (name === 'render_contact_sheet' && result.success && result.data && Array.isArray((result.data as any).frames)) {
@@ -2530,7 +2585,7 @@ server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
       };
     }
 
-    const result = await communicator.executeScript(script);
+    const result = await communicator.executeScript(script, { undoGroup: false });
 
     return {
       contents: [
